@@ -112,14 +112,18 @@ class _CotizacionFormScreenState extends State<CotizacionFormScreen> {
   void _save() {
     if (!_formKey.currentState!.validate()) return;
 
+    // Teléfono opcional: vacío no debe guardarse como solo el indicativo.
+    final telefono = _chatIdCtrl.text.trim().isEmpty
+        ? ''
+        : '$_countryCode${_chatIdCtrl.text.trim()}';
     final cotizacion = Cotizacion(
       id: widget.cotizacion?.id ?? 0,
-      chatId: '$_countryCode${_chatIdCtrl.text.trim()}',
+      chatId: telefono,
       nombreCompleto: _nombreCtrl.text.trim(),
       correoElectronico: _correoCtrl.text.trim().isEmpty
           ? null
           : _correoCtrl.text.trim(),
-      telefono: '$_countryCode${_chatIdCtrl.text.trim()}',
+      telefono: telefono,
       detallesPlan: _detallesPlanCtrl.text.trim(),
       numeroPasajeros: int.tryParse(_numeroPasajerosCtrl.text.trim()) ?? 1,
       fechaSalida: _fechaSalida?.toIso8601String().split('T').first,
@@ -194,12 +198,12 @@ class _CotizacionFormScreenState extends State<CotizacionFormScreen> {
                                 ),
                                 const SizedBox(height: 20),
                                 _PhoneField(
-                                  label: 'Teléfono / WhatsApp *',
+                                  label: 'Teléfono / WhatsApp (opcional)',
                                   controller: _chatIdCtrl,
                                   countryCode: _countryCode,
                                   onCountryCodeChanged: (v) =>
                                       setState(() => _countryCode = v),
-                                  isRequired: true,
+                                  isRequired: false,
                                 ),
                                 const SizedBox(height: 20),
                                 PremiumTextField(
