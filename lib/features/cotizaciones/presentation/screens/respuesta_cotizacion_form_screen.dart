@@ -185,6 +185,10 @@ class _RespuestaCotizacionFormScreenState
   // Título
   final _tituloCtrl = TextEditingController();
 
+  // Fechas del viaje (se propagan a los vuelos y hoteles)
+  DateTime? _fechaIda;
+  DateTime? _fechaRegreso;
+
   // Imágenes
   final _imagenUrlCtrl = TextEditingController();
   final List<String> _imagenes = [];
@@ -240,8 +244,10 @@ class _RespuestaCotizacionFormScreenState
         _loadLinkedCotizacion(widget.respuesta!.cotizacionId!);
       }
       _loadVistas();
+      _derivarFechasViaje();
     } else if (widget.duplicarDe != null) {
       _populateFromRespuesta(widget.duplicarDe!);
+      _derivarFechasViaje();
     } else {
       // Nueva respuesta — adicionales por defecto
       _addAdicionalDefault(
@@ -418,6 +424,8 @@ class _RespuestaCotizacionFormScreenState
       _telefonoCtrl.text = parsed.$2;
     }
     _tituloCtrl.text = 'Propuesta de Viaje - ${c.nombreCompleto}';
+    _fechaIda = _parseFecha(c.fechaSalida);
+    _fechaRegreso = _parseFecha(c.fechaRegreso);
     _condicionesCtrl.text =
         'Esta propuesta se basa en los detalles proporcionados: ${c.detallesPlan}.';
 
@@ -428,9 +436,7 @@ class _RespuestaCotizacionFormScreenState
       data.origenCtrl.text = c.origen ?? '';
       data.destinoCtrl.text = c.destino ?? '';
       data.numeroPasajerosCtrl.text = c.numeroPasajeros.toString();
-      if (c.fechaSalida != null && c.fechaSalida!.isNotEmpty) {
-        data.fecha = DateTime.tryParse(c.fechaSalida!);
-      }
+      data.fecha = _fechaIda;
       data.costoCtrl.addListener(_refreshResumen);
       data.origenCtrl.addListener(_refreshResumen);
       data.destinoCtrl.addListener(_refreshResumen);
@@ -659,8 +665,72 @@ class _RespuestaCotizacionFormScreenState
     });
   }
 
+  static DateTime? _parseFecha(String? v) =>
+      (v == null || v.isEmpty) ? null : DateTime.tryParse(v);
+
+  static bool _mismoDia(DateTime? a, DateTime? b) =>
+      a != null &&
+      b != null &&
+      a.year == b.year &&
+      a.month == b.month &&
+      a.day == b.day;
+
+  /// Fecha del viaje que corresponde a un tipo de vuelo.
+  DateTime? _fechaDeVuelo(String tipo) =>
+      tipo == 'ida' ? _fechaIda : _fechaRegreso;
+
+  /// En una propuesta existente, deduce las fechas del viaje de lo ya guardado.
+  void _derivarFechasViaje() {
+    for (final v in _vuelos) {
+      if (v.fecha == null) continue;
+      if (v.tipoVuelo == 'ida') _fechaIda ??= v.fecha;
+      if (v.tipoVuelo == 'vuelta') _fechaRegreso ??= v.fecha;
+    }
+    _fechaIda ??= _hoteles
+        .map((h) => h.fechaEntrada)
+        .whereType<DateTime>()
+        .firstOrNull;
+    _fechaRegreso ??= _hoteles
+        .map((h) => h.fechaSalida)
+        .whereType<DateTime>()
+        .lastOrNull;
+  }
+
+  /// Cambia las fechas del viaje y las refleja en vuelos (ida/regreso) y
+  /// hoteles (entrada/salida). Solo toca las fechas vacías o que seguían a la
+  /// fecha anterior, para respetar ajustes manuales por vuelo u hotel.
+  void _setFechasViaje({DateTime? ida, DateTime? regreso}) {
+    final idaAnterior = _fechaIda;
+    final regresoAnterior = _fechaRegreso;
+    setState(() {
+      if (ida != null) _fechaIda = ida;
+      if (regreso != null) _fechaRegreso = regreso;
+      // Si la nueva ida deja el regreso antes de ella, el regreso se descarta.
+      if (ida != null &&
+          _fechaRegreso != null &&
+          _fechaRegreso!.isBefore(ida)) {
+        _fechaRegreso = null;
+      }
+      for (final v in _vuelos) {
+        final anterior = v.tipoVuelo == 'ida' ? idaAnterior : regresoAnterior;
+        if (v.fecha == null || _mismoDia(v.fecha, anterior)) {
+          v.fecha = _fechaDeVuelo(v.tipoVuelo) ?? v.fecha;
+        }
+      }
+      for (final h in _hoteles) {
+        if (h.fechaEntrada == null || _mismoDia(h.fechaEntrada, idaAnterior)) {
+          h.fechaEntrada = _fechaIda ?? h.fechaEntrada;
+        }
+        if (h.fechaSalida == null ||
+            _mismoDia(h.fechaSalida, regresoAnterior)) {
+          h.fechaSalida = _fechaRegreso ?? h.fechaSalida;
+        }
+      }
+    });
+  }
+
   void _addVuelo() {
-    final data = _VueloData();
+    final data = _VueloData()..fecha = _fechaIda;
     data.costoCtrl.addListener(_refreshResumen);
     data.numeroPasajerosCtrl.addListener(_refreshResumen);
     data.origenCtrl.addListener(_refreshResumen);
@@ -683,7 +753,9 @@ class _RespuestaCotizacionFormScreenState
   }
 
   void _addHotel() {
-    final data = _HotelData();
+    final data = _HotelData()
+      ..fechaEntrada = _fechaIda
+      ..fechaSalida = _fechaRegreso;
     data.precioTotalCtrl.addListener(_refreshResumen);
     data.precioAdultoCtrl.addListener(_refreshResumen);
     data.nombreCtrl.addListener(_refreshResumen);
@@ -691,6 +763,34 @@ class _RespuestaCotizacionFormScreenState
       _hoteles.add(data);
       _selectedHoteles.add(data);
     });
+  }
+
+  /// Copia el hotel [i] (datos, fotos, fechas y precios) justo debajo, para
+  /// ofrecer otra opción de alojamiento sin volver a digitar todo.
+  void _duplicarHotel(int i) {
+    final o = _hoteles[i];
+    final data = _HotelData()
+      ..fechaEntrada = o.fechaEntrada
+      ..fechaSalida = o.fechaSalida
+      ..mostrarDetalle = o.mostrarDetalle
+      ..queIncluye.addAll(o.queIncluye)
+      ..fotos.addAll(o.fotos);
+    data.nombreCtrl.text = o.nombreCtrl.text;
+    data.tipoHabitacionCtrl.text = o.tipoHabitacionCtrl.text;
+    data.horaEntradaCtrl.text = o.horaEntradaCtrl.text;
+    data.horaSalidaCtrl.text = o.horaSalidaCtrl.text;
+    data.precioAdultoCtrl.text = o.precioAdultoCtrl.text;
+    data.precioMenorCtrl.text = o.precioMenorCtrl.text;
+    data.precioTotalCtrl.text = o.precioTotalCtrl.text;
+    data.notasCtrl.text = o.notasCtrl.text;
+    data.precioTotalCtrl.addListener(_refreshResumen);
+    data.precioAdultoCtrl.addListener(_refreshResumen);
+    data.nombreCtrl.addListener(_refreshResumen);
+    setState(() {
+      _hoteles.insert(i + 1, data);
+      _selectedHoteles.add(data);
+    });
+    SaasSnackBar.showSuccess(context, 'Hotel duplicado como Opción ${i + 2}');
   }
 
   void _removeHotel(int i) {
@@ -1148,6 +1248,58 @@ class _RespuestaCotizacionFormScreenState
           onCountryCodeChanged: (v) => setState(() => _countryCode = v),
           label: 'Teléfono del cliente *',
         ),
+        const SizedBox(height: 12),
+        LayoutBuilder(
+          builder: (ctx, constraints) {
+            final wide = constraints.maxWidth > 500;
+            final ida = _PickerField(
+              label: 'Fecha de ida',
+              value: _fechaIda != null ? _dateFmt.format(_fechaIda!) : null,
+              icon: Icons.flight_takeoff_rounded,
+              hint: 'Seleccionar fecha',
+              onTap: () async {
+                final d = await _pickDate(initial: _fechaIda);
+                if (d != null) _setFechasViaje(ida: d);
+              },
+            );
+            final regreso = _PickerField(
+              label: 'Fecha de regreso',
+              value: _fechaRegreso != null
+                  ? _dateFmt.format(_fechaRegreso!)
+                  : null,
+              icon: Icons.flight_land_rounded,
+              hint: 'Seleccionar fecha',
+              onTap: () async {
+                final d = await _pickDate(
+                  initial: _fechaRegreso ?? _fechaIda,
+                );
+                if (d == null || !mounted) return;
+                if (_fechaIda != null && d.isBefore(_fechaIda!)) {
+                  SaasSnackBar.showWarning(
+                    context,
+                    'El regreso no puede ser anterior a la ida',
+                  );
+                  return;
+                }
+                _setFechasViaje(regreso: d);
+              },
+            );
+            return wide
+                ? Row(
+                    children: [
+                      Expanded(child: ida),
+                      const SizedBox(width: 12),
+                      Expanded(child: regreso),
+                    ],
+                  )
+                : Column(children: [ida, const SizedBox(height: 12), regreso]);
+          },
+        ),
+        const SizedBox(height: 6),
+        Text(
+          'Se aplican a los vuelos (ida/regreso) y a la entrada/salida de los hoteles; puedes ajustarlas en cada uno.',
+          style: TextStyle(fontSize: 12, color: context.saas.textTertiary),
+        ),
       ],
     );
   }
@@ -1562,7 +1714,14 @@ class _RespuestaCotizacionFormScreenState
               const SizedBox(width: 10),
               _TipoVueloToggle(
                 value: data.tipoVuelo,
-                onChanged: (v) => setState(() => data.tipoVuelo = v),
+                onChanged: (v) => setState(() {
+                  final previa = _fechaDeVuelo(data.tipoVuelo);
+                  data.tipoVuelo = v;
+                  // Si la fecha era la del tipo anterior, pasa a la del nuevo.
+                  if (data.fecha == null || _mismoDia(data.fecha, previa)) {
+                    data.fecha = _fechaDeVuelo(v) ?? data.fecha;
+                  }
+                }),
               ),
               const Spacer(),
               _RemoveButton(onTap: () => _removeVuelo(index)),
@@ -2128,6 +2287,16 @@ class _RespuestaCotizacionFormScreenState
                       icon: Icons.hotel_rounded,
                     ),
                     const Spacer(),
+                    IconButton(
+                      onPressed: () => _duplicarHotel(index),
+                      icon: Icon(
+                        Icons.copy_rounded,
+                        color: context.saas.brand600,
+                        size: 20,
+                      ),
+                      tooltip: 'Duplicar hotel',
+                      splashRadius: 18,
+                    ),
                     _RemoveButton(onTap: () => _removeHotel(index)),
                   ],
                 ),
