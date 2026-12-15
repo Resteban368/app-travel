@@ -204,6 +204,10 @@ class _RespuestaCotizacionFormScreenState
 
   // Vuelos
   final List<_VueloData> _vuelos = [];
+  // Precio único por todo el itinerario (ida y regreso). Al guardar se
+  // almacena en el primer vuelo; los demás quedan sin costo.
+  bool _precioTotalVuelos = false;
+  final _totalVuelosCtrl = TextEditingController();
   final Set<_VueloData> _selectedVuelos = {};
 
   // Hoteles
@@ -236,6 +240,7 @@ class _RespuestaCotizacionFormScreenState
   @override
   void initState() {
     super.initState();
+    _totalVuelosCtrl.addListener(_refreshResumen);
     _loadAerolineas();
     _loadPlantillas();
     if (widget.respuesta != null) {
@@ -245,9 +250,11 @@ class _RespuestaCotizacionFormScreenState
       }
       _loadVistas();
       _derivarFechasViaje();
+      _derivarPrecioTotalVuelos();
     } else if (widget.duplicarDe != null) {
       _populateFromRespuesta(widget.duplicarDe!);
       _derivarFechasViaje();
+      _derivarPrecioTotalVuelos();
     } else {
       // Nueva respuesta — adicionales por defecto
       _addAdicionalDefault(
@@ -593,6 +600,7 @@ class _RespuestaCotizacionFormScreenState
   void dispose() {
     _nombreClienteCtrl.dispose();
     _telefonoCtrl.dispose();
+    _totalVuelosCtrl.dispose();
     _tituloCtrl.dispose();
     _imagenUrlCtrl.dispose();
     _itemCtrl.dispose();
@@ -678,6 +686,46 @@ class _RespuestaCotizacionFormScreenState
   /// Fecha del viaje que corresponde a un tipo de vuelo.
   DateTime? _fechaDeVuelo(String tipo) =>
       tipo == 'ida' ? _fechaIda : _fechaRegreso;
+
+  double get _totalVuelos => _parsePrice(_totalVuelosCtrl.text.trim());
+
+  /// Costo efectivo de un vuelo según el modo de precio (por tramo o total).
+  double _costoVuelo(_VueloData v) {
+    if (!_precioTotalVuelos) return _parsePrice(v.costoCtrl.text.trim());
+    return _vuelos.isNotEmpty && identical(v, _vuelos.first) ? _totalVuelos : 0;
+  }
+
+  /// Propuesta existente con 2+ vuelos y todo el costo en el primero: se
+  /// muestra como precio total del itinerario.
+  void _derivarPrecioTotalVuelos() {
+    if (_vuelos.length < 2) return;
+    final costos = _vuelos.map((v) => _parsePrice(v.costoCtrl.text)).toList();
+    if (costos.first > 0 && costos.skip(1).every((c) => c == 0)) {
+      _precioTotalVuelos = true;
+      _totalVuelosCtrl.text = _vuelos.first.costoCtrl.text;
+    }
+  }
+
+  void _setPrecioTotalVuelos(bool on) {
+    setState(() {
+      if (on) {
+        final suma = _vuelos.fold<double>(
+          0,
+          (a, v) => a + _parsePrice(v.costoCtrl.text.trim()),
+        );
+        if (_totalVuelosCtrl.text.trim().isEmpty) {
+          _totalVuelosCtrl.text = _formatPrice(suma);
+        }
+      } else if (_vuelos.isNotEmpty && _totalVuelos > 0) {
+        // Conserva el valor en el primer tramo al volver al modo por vuelo.
+        for (final v in _vuelos) {
+          v.costoCtrl.clear();
+        }
+        _vuelos.first.costoCtrl.text = _totalVuelosCtrl.text;
+      }
+      _precioTotalVuelos = on;
+    });
+  }
 
   /// En una propuesta existente, deduce las fechas del viaje de lo ya guardado.
   void _derivarFechasViaje() {
@@ -901,7 +949,7 @@ class _RespuestaCotizacionFormScreenState
                   : '',
               horaSalida: v.horaSalidaCtrl.text.trim(),
               horaLlegada: v.horaLlegadaCtrl.text.trim(),
-              costo: _parsePrice(v.costoCtrl.text.trim()),
+              costo: _costoVuelo(v),
               numeroPasajeros:
                   int.tryParse(v.numeroPasajerosCtrl.text.trim()) ?? 1,
               escalas: v.escalas.map((e) => EscalaVuelo(
@@ -1006,11 +1054,6 @@ class _RespuestaCotizacionFormScreenState
     if (!esPublica && _nombreClienteCtrl.text.trim().isEmpty) {
       setState(() => _saving = false);
       SaasSnackBar.showWarning(context, 'El nombre del cliente es requerido');
-      return;
-    }
-    if (!esPublica && _telefonoCtrl.text.trim().isEmpty) {
-      setState(() => _saving = false);
-      SaasSnackBar.showWarning(context, 'El teléfono del cliente es requerido');
       return;
     }
     if (_tituloCtrl.text.trim().isEmpty) {
@@ -1246,7 +1289,8 @@ class _RespuestaCotizacionFormScreenState
           controller: _telefonoCtrl,
           countryCode: _countryCode,
           onCountryCodeChanged: (v) => setState(() => _countryCode = v),
-          label: 'Teléfono del cliente *',
+          label: 'Teléfono del cliente (opcional)',
+          required: false,
         ),
         const SizedBox(height: 12),
         LayoutBuilder(
@@ -1681,6 +1725,10 @@ class _RespuestaCotizacionFormScreenState
             msg: 'Sin vuelos. Agrega tramos del itinerario.',
             icon: Icons.flight_outlined,
           ),
+        if (_vuelos.isNotEmpty) ...[
+          _buildPrecioTotalVuelos(),
+          const SizedBox(height: 12),
+        ],
         ..._vuelos.asMap().entries.map((e) => _buildVueloCard(e.key, e.value)),
         const SizedBox(height: 8),
         _OutlineAddButton(
@@ -1689,6 +1737,53 @@ class _RespuestaCotizacionFormScreenState
           onTap: _addVuelo,
         ),
       ],
+    );
+  }
+
+  Widget _buildPrecioTotalVuelos() {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: context.saas.bgSubtle,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: context.saas.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Un solo valor total por todo el itinerario (ida y regreso)',
+                  style: TextStyle(
+                    color: context.saas.textPrimary,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              Switch(
+                value: _precioTotalVuelos,
+                onChanged: _setPrecioTotalVuelos,
+              ),
+            ],
+          ),
+          if (_precioTotalVuelos) ...[
+            const SizedBox(height: 10),
+            PremiumTextField(
+              controller: _totalVuelosCtrl,
+              label: 'Valor total del itinerario de vuelo',
+              icon: Icons.attach_money_rounded,
+              inputFormatters: [ThousandsSeparatorInputFormatter()],
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              validator: (_) => null,
+            ),
+          ],
+        ],
+      ),
     );
   }
 
@@ -1902,6 +1997,7 @@ class _RespuestaCotizacionFormScreenState
                 keyboardType: TextInputType.number,
                 validator: (_) => null,
               );
+              if (_precioTotalVuelos) return pasajerosField;
               return wide
                   ? Row(
                       children: [
@@ -2997,9 +3093,7 @@ class _RespuestaCotizacionFormScreenState
     final priceFmt = NumberFormat('#,##0', 'es_CO');
 
     // Vuelos con costo
-    final vuelosConCosto = _vuelos.where((v) {
-      return _parsePrice(v.costoCtrl.text.trim()) > 0;
-    }).toList();
+    final vuelosConCosto = _vuelos.where((v) => _costoVuelo(v) > 0).toList();
 
     // Hoteles con costo
     final hotelesConCosto = _hoteles.where((h) {
@@ -3028,7 +3122,7 @@ class _RespuestaCotizacionFormScreenState
     double total = 0;
     for (final v in vuelosConCosto) {
       if (_selectedVuelos.contains(v)) {
-        total += _parsePrice(v.costoCtrl.text.trim());
+        total += _costoVuelo(v);
       }
     }
     for (final h in hotelesConCosto) {
@@ -3132,12 +3226,14 @@ class _RespuestaCotizacionFormScreenState
                     ),
                     const SizedBox(height: 8),
                     ...vuelosConCosto.map((v) {
-                      final costo = _parsePrice(v.costoCtrl.text.trim());
+                      final costo = _costoVuelo(v);
                       final pax =
                           int.tryParse(v.numeroPasajerosCtrl.text.trim()) ?? 1;
                       final origen = v.origenCtrl.text.trim();
                       final destino = v.destinoCtrl.text.trim();
-                      final label = origen.isNotEmpty && destino.isNotEmpty
+                      final label = _precioTotalVuelos
+                          ? 'Itinerario completo (ida y regreso)'
+                          : origen.isNotEmpty && destino.isNotEmpty
                           ? '$origen → $destino'
                           : origen.isNotEmpty
                           ? origen
@@ -3148,8 +3244,9 @@ class _RespuestaCotizacionFormScreenState
                           icono: Icons.flight_rounded,
                           color: const Color(0xFF2563EB),
                           label: label,
-                          sublabel:
-                              '$pax pax · ${v.tipoVuelo == 'ida' ? 'Ida' : 'Vuelta'}',
+                          sublabel: _precioTotalVuelos
+                              ? '$pax pax'
+                              : '$pax pax · ${v.tipoVuelo == 'ida' ? 'Ida' : 'Vuelta'}',
                           valor: costo,
                         ),
                         priceFmt: priceFmt,
