@@ -134,7 +134,8 @@ class ApiRespuestaCotizacionRepository
     if (r.cotizacionId != null) 'cotizacion_id': r.cotizacionId,
     'titulo_viaje': r.tituloViaje,
     'nombre_cliente': r.nombreCliente ?? '',
-    'telefono_cliente': r.telefonoCliente ?? '',
+    if (r.telefonoCliente != null && r.telefonoCliente!.isNotEmpty)
+      'telefono_cliente': r.telefonoCliente,
     'imagenes_destino': r.imagenesDestino,
     'items_incluidos': r.itemsIncluidos,
     'items_no_incluidos': r.itemsNoIncluidos,
