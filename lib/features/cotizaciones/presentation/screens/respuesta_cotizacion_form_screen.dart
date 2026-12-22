@@ -642,6 +642,53 @@ class _RespuestaCotizacionFormScreenState
     ),
   );
 
+  /// Calendario de rango: se eligen inicio y fin en un solo paso.
+  Future<DateTimeRange?> _pickDateRange({
+    required String helpText,
+    DateTime? start,
+    DateTime? end,
+  }) {
+    final completo = start != null && end != null && !end.isBefore(start);
+    return showDateRangePicker(
+      context: context,
+      initialDateRange: completo ? DateTimeRange(start: start, end: end) : null,
+      // Sin rango previo, el calendario abre en la fecha que ya exista.
+      currentDate: start ?? end,
+      firstDate: DateTime(2020),
+      lastDate: DateTime(2035),
+      initialEntryMode: DatePickerEntryMode.calendarOnly,
+      helpText: helpText,
+      saveText: 'Aceptar',
+      builder: (context, child) => Theme(
+        data: ThemeData.light().copyWith(
+          colorScheme: ColorScheme.light(
+            primary: this.context.saas.brand600,
+            onPrimary: Colors.white,
+            surface: this.context.saas.bgCanvas,
+            onSurface: this.context.saas.textPrimary,
+          ),
+          datePickerTheme: DatePickerThemeData(
+            rangeSelectionBackgroundColor: this.context.saas.brand600
+                .withValues(alpha: 0.14),
+          ),
+        ),
+        // El selector de rango es de pantalla completa; en web se acota.
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420, maxHeight: 600),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(16),
+                child: child!,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Future<void> _openAerolineaPicker(_VueloData data) async {
     final result = await showDialog<Aerolinea>(
       context: context,
@@ -1296,15 +1343,22 @@ class _RespuestaCotizacionFormScreenState
         LayoutBuilder(
           builder: (ctx, constraints) {
             final wide = constraints.maxWidth > 500;
+            Future<void> elegirFechas() async {
+              final r = await _pickDateRange(
+                helpText: 'Fecha de ida y regreso',
+                start: _fechaIda,
+                end: _fechaRegreso,
+              );
+              if (r == null || !mounted) return;
+              _setFechasViaje(ida: r.start, regreso: r.end);
+            }
+
             final ida = _PickerField(
               label: 'Fecha de ida',
               value: _fechaIda != null ? _dateFmt.format(_fechaIda!) : null,
               icon: Icons.flight_takeoff_rounded,
               hint: 'Seleccionar fecha',
-              onTap: () async {
-                final d = await _pickDate(initial: _fechaIda);
-                if (d != null) _setFechasViaje(ida: d);
-              },
+              onTap: elegirFechas,
             );
             final regreso = _PickerField(
               label: 'Fecha de regreso',
@@ -1313,20 +1367,7 @@ class _RespuestaCotizacionFormScreenState
                   : null,
               icon: Icons.flight_land_rounded,
               hint: 'Seleccionar fecha',
-              onTap: () async {
-                final d = await _pickDate(
-                  initial: _fechaRegreso ?? _fechaIda,
-                );
-                if (d == null || !mounted) return;
-                if (_fechaIda != null && d.isBefore(_fechaIda!)) {
-                  SaasSnackBar.showWarning(
-                    context,
-                    'El regreso no puede ser anterior a la ida',
-                  );
-                  return;
-                }
-                _setFechasViaje(regreso: d);
-              },
+              onTap: elegirFechas,
             );
             return wide
                 ? Row(
@@ -2486,6 +2527,19 @@ class _RespuestaCotizacionFormScreenState
                 LayoutBuilder(
                   builder: (ctx, constraints) {
                     final wide = constraints.maxWidth > 500;
+                    Future<void> elegirFechas() async {
+                      final r = await _pickDateRange(
+                        helpText: 'Entrada y salida del hotel',
+                        start: data.fechaEntrada,
+                        end: data.fechaSalida,
+                      );
+                      if (r == null || !mounted) return;
+                      setState(() {
+                        data.fechaEntrada = r.start;
+                        data.fechaSalida = r.end;
+                      });
+                    }
+
                     final entrada = _PickerField(
                       label: 'Fecha de Entrada',
                       value: data.fechaEntrada != null
@@ -2493,10 +2547,7 @@ class _RespuestaCotizacionFormScreenState
                           : null,
                       icon: Icons.login_rounded,
                       hint: 'Seleccionar fecha',
-                      onTap: () async {
-                        final d = await _pickDate(initial: data.fechaEntrada);
-                        if (d != null) setState(() => data.fechaEntrada = d);
-                      },
+                      onTap: elegirFechas,
                     );
                     final salida = _PickerField(
                       label: 'Fecha de Salida',
@@ -2505,10 +2556,7 @@ class _RespuestaCotizacionFormScreenState
                           : null,
                       icon: Icons.logout_rounded,
                       hint: 'Seleccionar fecha',
-                      onTap: () async {
-                        final d = await _pickDate(initial: data.fechaSalida);
-                        if (d != null) setState(() => data.fechaSalida = d);
-                      },
+                      onTap: elegirFechas,
                     );
                     return wide
                         ? Row(
